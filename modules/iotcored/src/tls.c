@@ -15,6 +15,8 @@
 #include <iotcored.h>
 #include <limits.h>
 #include <openssl/bio.h>
+#include <openssl/conf.h>
+#include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/http.h>
@@ -207,8 +209,11 @@ static void try_enable_ktls(SSL_CTX *ssl_ctx) {
     GG_LOGT("kTLS option set on SSL context.");
 }
 
-static GgError load_cert_from_uri(SSL_CTX *ssl_ctx, const char *uri) {
-    OSSL_STORE_CTX *store_ctx = OSSL_STORE_open(uri, NULL, NULL, NULL, NULL);
+static GgError load_cert_from_uri(
+    OSSL_LIB_CTX *libctx, SSL_CTX *ssl_ctx, const char *uri
+) {
+    OSSL_STORE_CTX *store_ctx
+        = OSSL_STORE_open_ex(uri, libctx, NULL, NULL, NULL, NULL, NULL, NULL);
     if (store_ctx == NULL) {
         GG_LOGE("Failed to open cert store.");
         return GG_ERR_NOMEM;
@@ -244,8 +249,11 @@ static GgError load_cert_from_uri(SSL_CTX *ssl_ctx, const char *uri) {
     return GG_ERR_OK;
 }
 
-static GgError load_key_from_uri(SSL_CTX *ssl_ctx, const char *uri) {
-    OSSL_STORE_CTX *store_ctx = OSSL_STORE_open(uri, NULL, NULL, NULL, NULL);
+static GgError load_key_from_uri(
+    OSSL_LIB_CTX *libctx, SSL_CTX *ssl_ctx, const char *uri
+) {
+    OSSL_STORE_CTX *store_ctx
+        = OSSL_STORE_open_ex(uri, libctx, NULL, NULL, NULL, NULL, NULL, NULL);
     if (store_ctx == NULL) {
         GG_LOGE("Failed to open key store.");
         return GG_ERR_NOMEM;
@@ -296,11 +304,68 @@ static void cleanup_bio_free_all(BIO **bio_ptr) {
     }
 }
 
+// PKCS#11 credentials are loaded through an OpenSSL library context that
+// iotcored owns. A PKCS#11 provider caches the objects it reads (the
+// certificate and key) for the life of its library context, including objects
+// whose first read failed. That cache can keep every later load in this process
+// failing even after the token is healthy again. So after a failed certificate
+// or key load, discard the library context: the next attempt loads the
+// provider and PKCS#11 module fresh. File-based credentials keep using the
+// default library context.
+static OSSL_LIB_CTX *pkcs11_libctx = NULL;
+static bool pkcs11_libctx_stale = false;
+static bool pkcs11_load_failed = false;
+
+static bool is_pkcs11_uri(const char *uri) {
+    return (uri != NULL)
+        && (strncmp(uri, "pkcs11:", sizeof("pkcs11:") - 1) == 0);
+}
+
+static OSSL_LIB_CTX *get_pkcs11_libctx(void) {
+    if (pkcs11_libctx_stale && (pkcs11_libctx != NULL)) {
+        GG_LOGW("Reloading OpenSSL providers after a credential load failure.");
+        OSSL_LIB_CTX_free(pkcs11_libctx);
+        pkcs11_libctx = NULL;
+    }
+    pkcs11_libctx_stale = false;
+
+    if (pkcs11_libctx == NULL) {
+        OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
+        if (libctx == NULL) {
+            GG_LOGE("Failed to create OpenSSL library context.");
+            return NULL;
+        }
+        // Same flags OpenSSL uses for the default library context: a missing
+        // config file or a failing config module is not an error.
+        if (CONF_modules_load_file_ex(
+                libctx,
+                NULL,
+                NULL,
+                CONF_MFLAGS_DEFAULT_SECTION | CONF_MFLAGS_IGNORE_MISSING_FILE
+                    | CONF_MFLAGS_IGNORE_RETURN_CODES
+            )
+            <= 0) {
+            GG_LOGE("Failed to load OpenSSL config.");
+            OSSL_LIB_CTX_free(libctx);
+            return NULL;
+        }
+        pkcs11_libctx = libctx;
+    }
+    return pkcs11_libctx;
+}
+
 static GgError create_tls_context(
     const IotcoredArgs *args, SSL_CTX **ssl_ctx, bool enable_ktls
 ) {
     assert(ssl_ctx != NULL);
-    SSL_CTX *new_ssl_ctx = SSL_CTX_new(TLS_client_method());
+    OSSL_LIB_CTX *libctx = NULL;
+    if (is_pkcs11_uri(args->cert) || is_pkcs11_uri(args->key)) {
+        libctx = get_pkcs11_libctx();
+        if (libctx == NULL) {
+            return GG_ERR_NOMEM;
+        }
+    }
+    SSL_CTX *new_ssl_ctx = SSL_CTX_new_ex(libctx, NULL, TLS_client_method());
     if (new_ssl_ctx == NULL) {
         GG_LOGE("Failed to create openssl context.");
         return GG_ERR_NOMEM;
@@ -314,14 +379,20 @@ static GgError create_tls_context(
         return GG_ERR_CONFIG;
     }
 
-    GgError ret = load_cert_from_uri(new_ssl_ctx, args->cert);
+    GgError ret = load_cert_from_uri(libctx, new_ssl_ctx, args->cert);
+    if (ret == GG_ERR_OK) {
+        ret = load_key_from_uri(libctx, new_ssl_ctx, args->key);
+    }
     if (ret != GG_ERR_OK) {
+        if (libctx != NULL) {
+            pkcs11_libctx_stale = true;
+            pkcs11_load_failed = true;
+        }
         return ret;
     }
-
-    ret = load_key_from_uri(new_ssl_ctx, args->key);
-    if (ret != GG_ERR_OK) {
-        return ret;
+    if (pkcs11_load_failed) {
+        GG_LOGI("Loaded TLS credentials after an earlier failure.");
+        pkcs11_load_failed = false;
     }
 
     if (SSL_CTX_check_private_key(new_ssl_ctx) != 1) {
