@@ -700,7 +700,7 @@ GgError ggl_recipe_get_from_file(
         return ret;
     }
 
-    static uint8_t file_mem[8196];
+    static uint8_t file_mem[GGL_RECIPE_FILE_MAX_LEN];
     GgBuffer content = GG_BUF(file_mem);
     ret = try_open_extension(recipe_dir, GG_STR("json"), base_name, &content);
     if (ret == GG_ERR_OK) {

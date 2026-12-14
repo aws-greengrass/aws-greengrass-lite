@@ -1919,8 +1919,10 @@ static GgError resolve_dependencies(
         );
 
         if (!found_local_candidate) {
-            // Resolve with cloud and download recipe
-            static uint8_t resolve_component_candidates_response_buf[16384]
+            // Resolve with cloud and download recipe. The response holds the
+            // recipe base64 encoded, plus up to 2 KB of other fields.
+            static uint8_t resolve_component_candidates_response_buf
+                [(((GGL_RECIPE_FILE_MAX_LEN + 2) / 3) * 4) + 2048]
                 = { 0 };
             GgBuffer resolve_component_candidates_response
                 = GG_BUF(resolve_component_candidates_response_buf);
@@ -1988,7 +1990,7 @@ static GgError resolve_dependencies(
 
         // Get actual recipe read
         GgObject recipe_obj;
-        static uint8_t recipe_mem[GGL_COMPONENT_RECIPE_MAX_LEN] = { 0 };
+        static uint8_t recipe_mem[GGL_RECIPE_ARENA_LEN] = { 0 };
         GgArena recipe_alloc = gg_arena_init(GG_BUF(recipe_mem));
         ret = ggl_recipe_get_from_file(
             args->root_path_fd,
@@ -3256,7 +3258,7 @@ static void handle_deployment(
         }
         GG_CLEANUP(cleanup_close, component_archive_dir_fd);
         GgObject recipe_obj;
-        static uint8_t recipe_mem[GGL_COMPONENT_RECIPE_MAX_LEN] = { 0 };
+        static uint8_t recipe_mem[GGL_RECIPE_ARENA_LEN] = { 0 };
         GgArena alloc = gg_arena_init(GG_BUF(recipe_mem));
         ret = ggl_recipe_get_from_file(
             args->root_path_fd, gg_kv_key(*pair), pair_val, &alloc, &recipe_obj
@@ -3563,7 +3565,7 @@ static void handle_deployment(
 
         GgObject recipe_buff_obj;
         GgObject *component_name;
-        static uint8_t unit_convert_alloc_mem[GGL_COMPONENT_RECIPE_MAX_LEN];
+        static uint8_t unit_convert_alloc_mem[GGL_RECIPE_ARENA_LEN];
         GgArena unit_convert_alloc
             = gg_arena_init(GG_BUF(unit_convert_alloc_mem));
         HasPhase phases = { 0 };

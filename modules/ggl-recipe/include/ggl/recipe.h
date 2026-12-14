@@ -9,8 +9,24 @@
 
 #include <gg/arena.h>
 #include <gg/error.h>
+#include <gg/object.h>
 #include <gg/types.h>
+#include <ggl/nucleus/constants.h>
 #include <stdbool.h>
+
+/// Longest recipe file ggl_recipe_get_from_file() reads. The cloud returns
+/// recipes as JSON, which can be longer than the recipe that was published:
+/// it adds a few fields, quotes YAML strings, and escapes characters such as
+/// quotes in scripts. Allow a quarter more than the published size.
+#define GGL_RECIPE_FILE_MAX_LEN \
+    (GGL_COMPONENT_RECIPE_MAX_LEN + (GGL_COMPONENT_RECIPE_MAX_LEN / 4))
+
+/// Arena size that holds any recipe ggl_recipe_get_from_file() returns: its
+/// strings, which are no longer than the file, and its objects. gg-sdk limits
+/// an object to GG_MAX_OBJECT_SUBOBJECTS subobjects, each needing at most
+/// sizeof(GgObject) bytes.
+#define GGL_RECIPE_ARENA_LEN \
+    (GGL_RECIPE_FILE_MAX_LEN + (GG_MAX_OBJECT_SUBOBJECTS * sizeof(GgObject)))
 
 typedef struct GglRecipeVariable {
     GgBuffer component_dependency_name;
