@@ -24,7 +24,6 @@
 #include <gg/types.h>
 #include <gg/vector.h>
 #include <ggl/json_pointer.h>
-#include <ggl/nucleus/constants.h>
 #include <ggl/recipe.h>
 #include <interpolation.h>
 #include <limits.h>
@@ -716,7 +715,7 @@ GgError runner(const RecipeRunnerArgs *args) {
 
     GgBuffer phase = gg_buffer_from_null_term(args->phase);
 
-    static uint8_t recipe_mem[GGL_COMPONENT_RECIPE_MAX_LEN];
+    static uint8_t recipe_mem[GGL_RECIPE_ARENA_LEN];
     GgArena alloc = gg_arena_init(GG_BUF(recipe_mem));
     GgObject recipe = { 0 };
     GG_LOGT("Root Path: %.*s", (int) root_path.len, root_path.data);

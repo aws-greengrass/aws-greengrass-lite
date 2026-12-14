@@ -23,7 +23,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-static uint8_t recipe_buf[8192];
+static uint8_t recipe_buf[GGL_RECIPE_ARENA_LEN];
 static pthread_mutex_t recipe_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 /// Assumes info does not contain a digest

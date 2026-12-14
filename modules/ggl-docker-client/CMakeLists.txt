@@ -5,6 +5,7 @@
 ggl_init_module(
   ggl-docker-client
   LIBS gg-sdk
+       ggl-constants
        ggl-process
        core-bus-gg-config
        ggl-http
