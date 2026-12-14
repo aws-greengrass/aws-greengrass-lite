@@ -60,12 +60,16 @@ static GgError parse_dependency_type(
         }
 
         if (gg_buffer_eq(GG_STR("HARD"), gg_obj_into_buf(*val))) {
-            GgError ret = gg_byte_vec_append(out, GG_STR("BindsTo=ggl."));
+            // Requires= (not BindsTo=): BindsTo= also stops the dependent when
+            // the dependency goes inactive on its own, which happens as soon
+            // as a startup-only dependency finishes. The nucleus treats a
+            // finished HARD dependency as ready.
+            GgError ret = gg_byte_vec_append(out, GG_STR("Requires=ggl."));
             gg_byte_vec_chain_append(
                 &ret, out, gg_kv_key(component_dependency)
             );
             gg_byte_vec_chain_append(&ret, out, GG_STR(".service\n"));
-            // BindsTo= does not order startup (systemd.unit(5)); add After=
+            // Requires= does not order startup (systemd.unit(5)); add After=
             // so the Type=notify dependency is READY before dependents start.
             gg_byte_vec_chain_append(&ret, out, GG_STR("After=ggl."));
             gg_byte_vec_chain_append(
